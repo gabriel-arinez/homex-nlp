@@ -19,7 +19,7 @@ COMPONENTES = (
     r"cubos?\s+m[oó]vil(?:es)?|mesas?\s+(?:superior|inferior|interior)|fald[oó]n(?:es)?|niveles?|"
     r"panel frontal|panel(?:es)?|repisas?(?: interior(?:es)?| lateral(?:es)?| abiertas?)?|divisi[oó]n(?:es)?(?: interior(?:es)?)?|cubiertas?(?: superior(?:es)?)?|patas?(?: met[aá]licas?)?|estructura|tableros?|mes[oó]n(?:es)?(?: superior(?:es)?)?|"
     r"me\s+son(?=\s+engrosad[oa]s?\s+(?:a|de)\b)|"
-    r"lateral(?:es)?|tapa(?!\s+cantos?\b)|mesada|cuerpo|casilleros?|cajoneras?(?:\s+(?:superior|inferior))?|cajoner[ií]a|creden(?:z|ci)a\s+integrada|(?:caj[oó]n(?:es)?|gavetas?)(?: lateral(?:es)?)?|"
+    r"lateral(?:es)?|tapa(?!\s+cantos?\b)|mesada|cuerpo|casilleros?|cajoneras?(?:\s+(?:superior|inferior))?|cajoner[ií]a(?:\s+m[oó]vil)?|creden(?:z|ci)a\s+integrada|(?:caj[oó]n(?:es)?|gavetas?)(?: lateral(?:es)?)?|"
     r"puertas?(?: abatibles| inferior(?:es)?)?|papeleros?|archivador(?:es)?|estantes?(?:\s+(?:superior|inferior))?|m[oó]dulos?(?:\s+(?:laterales?|centrales?|superior|inferior))?"
 )
 MATERIALES = (
@@ -121,6 +121,22 @@ def completar_relaciones(item, candidates, text, warnings):
                 r"\bestructura\s+(?:con|en|de)\s+$",
                 text[max(0, pieza.start() - 40) : pieza.start()],
                 re.I,
+            )
+            or (
+                re.fullmatch(r"puertas?", pieza.group(), re.I)
+                and re.search(
+                    r"\bestante\s+de\s+(?:" + NUMERO + r")\s+$",
+                    text[max(0, pieza.start() - 50) : pieza.start()],
+                    re.I,
+                )
+            )
+            or (
+                re.fullmatch(r"caj[oó]n(?:es)?|papeleros?|archivador(?:es)?", pieza.group(), re.I)
+                and re.search(
+                    r"\bcajoner[ií]a(?:\s+m[oó]vil)?\s+con\b[^.;\n]{0,80}$",
+                    text[max(0, pieza.start() - 90) : pieza.start()],
+                    re.I,
+                )
             )
         )
     ]
@@ -517,16 +533,6 @@ def completar_relaciones(item, candidates, text, warnings):
             if referencia and pieza.end() <= referencia.start < limite:
                 thickness.component_ref = component
                 referencia.component_ref = component
-    for thickness in item.thicknesses:
-        if thickness.component_ref is None:
-            warnings.append(
-                Warning(
-                    code="REQUIRED_FIELD_MISSING",
-                    path="/item_proposal/thicknesses",
-                    severity="REVIEW",
-                    message=f"El espesor {thickness.original_text} requiere identificar su pieza.",
-                )
-            )
     for label, patron in (
         ("MATERIAL", MATERIALES),
         ("COLOR", COLORES),
@@ -715,24 +721,69 @@ def completar_relaciones(item, candidates, text, warnings):
     # walk and silently re-parent explicit measurements after a chain.
     complete_dimension_chains(item, candidates, text, warnings)
     resolver_atributos(item, candidates, text, warnings)
-    # Bare oral gauges need a piece; explicit substrate + "de" licenses
-    # a literal gauge, but never establishes the missing piece owner.
-    from homex_nlp.magnitudes import NUMBER
+    # An edge-band / accessory gauge belongs to the accessory, never the parent board.
+    from homex_nlp.contracts.item import Measurement
 
     for thickness in item.thicknesses[:]:
         ref = next((c for c in candidates if c.candidate_id in thickness.evidence_ids), None)
-        if not ref or thickness.component_ref is not None or re.search(r"\d", ref.text):
+        if not ref:
             continue
-        explicit_substrate = re.search(
-            r"\b(?:melamina|me\s+lamina|melam[eéíi]nic[oa]|MDF|MDP|HDF)"
-            r"(?:\s+(?:Novopan|nobopan|novo\s+pan))?\s*,?\s+de\s+"
-            r"(?:(?:" + NUMBER + r")\s+y\s+)*$",
-            text[max(0, ref.start - 150) : ref.start],
-            re.I,
-        )
-        if explicit_substrate:
+        before_ref = text[max(0, ref.start - 70) : ref.start]
+        if re.search(r"\btapacantos?(?:\s+de\s+(?:PVC|ABS))?\s+de\s+$", before_ref, re.I):
+            matched_acc = next(
+                (
+                    acc
+                    for acc in reversed(item.accessories)
+                    if any(
+                        c.candidate_id in acc.evidence_ids and c.end <= ref.start
+                        for c in candidates
+                    )
+                ),
+                None,
+            )
+            if matched_acc is not None and matched_acc.thickness is None:
+                matched_acc.thickness = Measurement(
+                    value=thickness.value,
+                    unit=thickness.unit,
+                    value_mm=thickness.value_mm,
+                    original_text=thickness.original_text,
+                    evidence_ids=list(thickness.evidence_ids),
+                )
+                item.thicknesses.remove(thickness)
+                thickness.component_ref = None
+                ref.component_ref = None
+                ref.decision = "ACCEPTED"
+                ref.reason = None
+                if ref.candidate_id in item.unresolved:
+                    item.unresolved.remove(ref.candidate_id)
+                continue
+            thickness.component_ref = None
+            ref.component_ref = None
             ref.decision = "UNRESOLVED"
-            ref.reason = "Explicit substrate thickness; piece owner requires confirmation"
+            ref.reason = "Explicit accessory gauge; accessory role and owner require confirmation, not parent board thickness"
+            if ref.candidate_id not in item.unresolved:
+                item.unresolved.append(ref.candidate_id)
+
+    # General nominal substrate thickness vs multi-thickness or unassociated gauge.
+    from homex_nlp.magnitudes import NUMBER
+
+    substrate_pattern = (
+        r"\b(?:melamina|me\s+lamina|melam[eéíi]nic[oa]|MDF|MDP|HDF)"
+        r"(?:\s+(?:Novopan|nobopan|novo\s+pan))?\s*,?\s+de\s+"
+        r"(?:(?:" + NUMBER + r")\s+y\s+)*$"
+    )
+    unassigned_substrate = []
+    for thickness in item.thicknesses[:]:
+        ref = next((c for c in candidates if c.candidate_id in thickness.evidence_ids), None)
+        if not ref or thickness.component_ref is not None:
+            continue
+        before_ref = text[max(0, ref.start - 150) : ref.start]
+        explicit_substrate = re.search(substrate_pattern, before_ref, re.I)
+        if explicit_substrate:
+            unassigned_substrate.append((thickness, ref, explicit_substrate.group(0)))
+        elif re.search(r"\d", ref.text):
+            ref.decision = "UNRESOLVED"
+            ref.reason = "Explicit thickness requires identifying its piece"
             if ref.candidate_id not in item.unresolved:
                 item.unresolved.append(ref.candidate_id)
         elif not re.search(
@@ -746,22 +797,34 @@ def completar_relaciones(item, candidates, text, warnings):
             if ref.candidate_id not in item.unresolved:
                 item.unresolved.append(ref.candidate_id)
 
-    # An edge-band gauge is not a board gauge, even inside the board frame.
-    # The contract has no accessory measurement owner: retain literal gauge
-    # evidence and require review rather than borrowing a parent component.
-    for thickness in item.thicknesses:
-        ref = next((c for c in candidates if c.candidate_id in thickness.evidence_ids), None)
-        if ref and re.search(
-            r"\btapacantos?(?:\s+de\s+(?:PVC|ABS))?\s+de\s+$",
-            text[max(0, ref.start - 70) : ref.start],
-            re.I,
-        ):
-            thickness.component_ref = None
-            ref.component_ref = None
+    for thickness, ref, matched_prefix in unassigned_substrate:
+        is_multi = len(unassigned_substrate) > 1 or bool(
+            re.search(r"\s+y\s+$", matched_prefix, re.I)
+        )
+        if is_multi:
             ref.decision = "UNRESOLVED"
-            ref.reason = "Explicit accessory gauge; accessory role and owner require confirmation, not parent board thickness"
+            ref.reason = "Multiple substrate thicknesses require component distribution"
             if ref.candidate_id not in item.unresolved:
                 item.unresolved.append(ref.candidate_id)
+        else:
+            ref.decision = "ACCEPTED"
+            ref.reason = None
+            if ref.candidate_id in item.unresolved:
+                item.unresolved.remove(ref.candidate_id)
+
+    for thickness in item.thicknesses:
+        if thickness.component_ref is not None:
+            continue
+        ref = next((c for c in candidates if c.candidate_id in thickness.evidence_ids), None)
+        if ref and ref.decision == "UNRESOLVED":
+            warnings.append(
+                Warning(
+                    code="REQUIRED_FIELD_MISSING",
+                    path="/item_proposal/thicknesses",
+                    severity="REVIEW",
+                    message=f"El espesor {thickness.original_text} requiere identificar su pieza.",
+                )
+            )
 
     return item
 

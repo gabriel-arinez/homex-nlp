@@ -58,6 +58,7 @@ class Color(Referenced):
 class Accessory(Referenced):
     name: NonBlank
     quantity: Quantity | None = None
+    thickness: Measurement | None = None
 
 
 class NegotiatedPrice(Referenced):

@@ -317,7 +317,16 @@ def refine_relations(item, candidates, text, warnings):
 
     for measurement in item.thicknesses:
         c = evidence(measurement)
-        if c and measurement.component_ref is None and board_gauge_context(text, c.start):
+        if (
+            c
+            and measurement.component_ref is None
+            and board_gauge_context(text, c.start)
+            and not re.search(
+                r"\btapacantos?(?:\s+de\s+(?:PVC|ABS))?\s+de\s+$",
+                text[max(0, c.start - 70) : c.start],
+                re.I,
+            )
+        ):
             previous = [
                 (part, mention)
                 for part, mention in components
@@ -380,13 +389,6 @@ def refine_relations(item, candidates, text, warnings):
         item.observations = "; ".join(filter(None, [item.observations, m.group()]))
     geometry = re.search(r"\ben\s+(?:L|ele)\b", item.name or "", re.I)
     if geometry and product:
-        add(
-            product.start,
-            product.end,
-            "GEOMETRIA",
-            {"shape": "L", "axes_assigned": False},
-            "L-shaped arms require orientation/axis review",
-        )
         for d in item.dimensions:
             c = evidence(d)
             if (
@@ -400,4 +402,71 @@ def refine_relations(item, candidates, text, warnings):
                 c.reason = "L arm length, not a conventional main-product axis"
                 if c.candidate_id not in item.unresolved:
                     item.unresolved.append(c.candidate_id)
+        l_arms = [
+            d
+            for d in item.dimensions
+            if d.axis is None and d.component_ref is None and d.unit is not None
+        ]
+        if len(l_arms) == 2:
+            from decimal import Decimal
+
+            l_arms[0].axis = "lado_1"
+            l_arms[1].axis = "lado_2"
+            chain_ids = set(l_arms[0].evidence_ids) | set(l_arms[1].evidence_ids)
+            chain_start = min(evidence(d).start for d in l_arms if evidence(d))
+            chain_end = max(evidence(d).end for d in l_arms if evidence(d))
+            for c in candidates:
+                if c.candidate_id in chain_ids or (
+                    c.label in {"LARGO", "DIMENSION"}
+                    and c.decision == "UNRESOLVED"
+                    and chain_start <= c.start <= chain_end
+                ):
+                    c.decision = "ACCEPTED"
+                    c.reason = None
+                    if c.candidate_id in item.unresolved:
+                        item.unresolved.remove(c.candidate_id)
+            warnings[:] = [
+                w
+                for w in warnings
+                if not (
+                    w.code == "MISSING_AXIS"
+                    and w.path == "/item_proposal/dimensions"
+                    and any(
+                        by_id[eid].text in w.message
+                        for eid in chain_ids
+                        if eid in by_id and by_id[eid].label == "DIMENSION"
+                    )
+                )
+            ]
+            has_orientation = bool(re.search(r"\b(?:izquierd[ao]|derech[ao])\b", text, re.I))
+            symmetric = Decimal(l_arms[0].value_mm) == Decimal(l_arms[1].value_mm)
+            if symmetric or has_orientation:
+                geo = Candidate(
+                    candidate_id=f"c{len(candidates) + 1}",
+                    label="GEOMETRIA",
+                    start=product.start,
+                    end=product.end,
+                    text=product.text,
+                    source="PARSER",
+                    normalized_value={"shape": "L", "axes_assigned": True},
+                    decision="ACCEPTED",
+                )
+                candidates.append(geo)
+                by_id[geo.candidate_id] = geo
+            else:
+                add(
+                    product.start,
+                    product.end,
+                    "GEOMETRIA",
+                    {"shape": "L", "axes_assigned": True, "orientation_required": True},
+                    "L-shaped asymmetric arms require left/right orientation review",
+                )
+        else:
+            add(
+                product.start,
+                product.end,
+                "GEOMETRIA",
+                {"shape": "L", "axes_assigned": False},
+                "L-shaped arms require orientation/axis review",
+            )
     return item
