@@ -76,6 +76,7 @@ class ExtractionResult(Contract):
                 *item.dimensions,
                 *item.thicknesses,
                 *item.accessories,
+                *(a.thickness for a in item.accessories if a.thickness is not None),
                 item.primary_color,
                 item.secondary_color,
                 item.price,

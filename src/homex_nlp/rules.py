@@ -985,7 +985,7 @@ def find_thicknesses(text: str) -> list[Match]:
             ]
         )
         shared_spans.append((enumeration.start(), enumeration.end()))
-    pattern = re.compile(r"\b(?P<value>" + NUMBER + r")\s*(?P<unit>" + UNIT + r")?", re.I)
+    pattern = re.compile(r"\b(?P<value>" + NUMBER + r")(?:\s*(?P<unit>" + UNIT + r"))?", re.I)
     for match in pattern.finditer(text):
         if any(a <= match.start() < b for a, b in shared_spans):
             continue

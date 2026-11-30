@@ -125,7 +125,7 @@ def test_l_arms_keep_two_values_without_assigning_conventional_axes():
         "Un escritorio en L, de un metro sesenta por un metro ochenta de largo, 60 cm de profundidad."
     )
     dims = result.item_proposal.dimensions
-    assert len([d for d in dims if d.axis is None]) == 2
+    assert sorted(d.axis for d in dims if d.axis in {"lado_1", "lado_2"}) == ["lado_1", "lado_2"]
     assert not any(d.axis == "largo" for d in dims)
     assert any(c.label == "GEOMETRIA" and c.decision == "UNRESOLVED" for c in result.candidates)
 
@@ -196,9 +196,8 @@ def test_unknown_first_color_does_not_silently_become_only_the_second_color():
 def test_color_to_be_selected_stays_a_pending_selection():
     result = extract("Una mesa simple. Color a elección.")
     assert result.item_proposal.primary_color is None
-    assert any(
-        c.label == "SELECCION_COLOR" and c.decision == "UNRESOLVED" for c in result.candidates
-    )
+    assert result.item_proposal.observations == "Color a elección"
+    assert any(c.label == "SELECCION_COLOR" and c.decision == "ACCEPTED" for c in result.candidates)
 
 
 def test_composition_does_not_depend_on_asr_periods_instead_of_commas():

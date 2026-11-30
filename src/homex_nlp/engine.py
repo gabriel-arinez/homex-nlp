@@ -594,14 +594,6 @@ class RulesEngine:
             if unit is None:
                 candidates[-1].decision = "UNRESOLVED"
                 candidates[-1].reason = "Thickness unit is not explicit"
-                warnings.append(
-                    Warning(
-                        code="MISSING_UNIT",
-                        path="/item_proposal/thicknesses",
-                        severity="REVIEW",
-                        message="Confirm the thickness unit.",
-                    )
-                )
             thicknesses.append(
                 Measurement(
                     value=str(value),
@@ -853,8 +845,9 @@ class RulesEngine:
             text,
             re.I,
         )
+        normalized_name = re.sub(r"\ben\s+ele\b", "en L", products[0].text, flags=re.I)
         item = ItemProposal(
-            name=products[0].text,
+            name=normalized_name,
             furniture_type_candidate=tipo_candidato.lower(),
             quantity=quantity.value if quantity else None,
             dimensions=dimensions,
@@ -876,6 +869,15 @@ class RulesEngine:
         from homex_nlp.unit_inference import infer_units
 
         infer_units(item, candidates, text, warnings)
+        if any(m.unit is None for m in item.thicknesses):
+            warnings.append(
+                Warning(
+                    code="MISSING_UNIT",
+                    path="/item_proposal/thicknesses",
+                    severity="REVIEW",
+                    message="Confirm the thickness unit.",
+                )
+            )
         return self._result(request, item, candidates, warnings, started)
 
     def _result(self, request, item, candidates, warnings, started):

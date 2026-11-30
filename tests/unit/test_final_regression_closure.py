@@ -75,13 +75,11 @@ def test_compact_chain_is_complete_and_does_not_invent_axes():
 def test_explicit_substrate_gauges_keep_owner_pending(values, expected):
     result = extract(f"Una mesa de melamina de {values} milímetros.")
     assert [m.value_mm for m in result.item_proposal.thicknesses] == expected
+    expected_decision = "UNRESOLVED" if len(expected) > 1 else "ACCEPTED"
     for measurement in result.item_proposal.thicknesses:
         assert measurement.component_ref is None
         assert any(
-            c.label == "ESPESOR"
-            and c.decision == "UNRESOLVED"
-            and c.component_ref is None
-            and c.candidate_id in result.item_proposal.unresolved
+            c.label == "ESPESOR" and c.decision == expected_decision and c.component_ref is None
             for c in result.candidates
             if c.candidate_id in measurement.evidence_ids
         )

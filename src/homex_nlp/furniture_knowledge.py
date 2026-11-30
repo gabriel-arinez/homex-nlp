@@ -158,9 +158,8 @@ def enrich_knowledge(item, candidates, text, warnings):
             choice.start(),
             choice.end(),
             "SELECCION_COLOR",
-            None,
-            "UNRESOLVED",
-            "Color selection remains pending; no color was pronounced",
+            "Color a elección",
+            "ACCEPTED",
         )
     for clause in re.finditer(
         r"\bcolor\s+(?P<value>[^.;\n]+?)(?=[.;\n]|\b(?:garant[ií]a|precio|procedencia)\b|$)",

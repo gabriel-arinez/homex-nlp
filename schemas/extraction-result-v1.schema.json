@@ -45,6 +45,17 @@
           ],
           "default": null,
           "title": "Quantity"
+        },
+        "thickness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Measurement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -229,7 +240,11 @@
                 "alto",
                 "profundidad",
                 "largo",
-                "diametro"
+                "diametro",
+                "lado_1",
+                "lado_2",
+                "altura_total",
+                "ancho_meson"
               ],
               "type": "string"
             },

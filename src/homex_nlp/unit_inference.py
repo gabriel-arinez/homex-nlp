@@ -149,7 +149,11 @@ def infer_units(item, candidates, text, warnings):
             )
         if dimension in item.thicknesses and len(plausible) == 1:
             unit = plausible[0]
-            reason = "Inferred millimetre gauge from thickness construction; confirm piece role and owner"
+            reason = (
+                "Inferred millimetre unit from thickness construction; confirm unit"
+                if dimension.component_ref is not None
+                else "Inferred millimetre gauge from thickness construction; confirm piece role and owner"
+            )
         if not unit:
             continue
         dimension.unit = unit

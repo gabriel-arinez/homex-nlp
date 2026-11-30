@@ -29,7 +29,15 @@ def test_exact_fragments_and_wrapped_gauges(text, values):
             for c in gauges
         ] == values
         if result.item_proposal:
-            assert [m.value_mm for m in result.item_proposal.thicknesses] == values
+            all_thicknesses = [
+                *(m.value_mm for m in result.item_proposal.thicknesses),
+                *(
+                    a.thickness.value_mm
+                    for a in result.item_proposal.accessories
+                    if a.thickness is not None
+                ),
+            ]
+            assert all_thicknesses == values
             assert all(c.decision == "UNRESOLVED" for c in gauges if "milímetros" not in c.text)
         else:
             assert result.status == "NO_PROPOSAL"
@@ -55,6 +63,9 @@ def test_accessory_gauge_never_becomes_parent_board():
         "Una mesa con tablero de melamina de 18 milímetros y tapacanto de 2 milímetros"
     )
     gauge = next(c for c in result.candidates if c.label == "ESPESOR" and c.text == "2 milímetros")
-    assert gauge.decision == "UNRESOLVED"
-    assert gauge.reason and "accessory" in gauge.reason.lower()
-    assert next(m for m in result.item_proposal.thicknesses if m.value == "2").component_ref is None
+    assert gauge.decision == "ACCEPTED"
+    tapacanto = next(a for a in result.item_proposal.accessories if "tapacanto" in a.name.lower())
+    assert tapacanto.thickness is not None
+    assert tapacanto.thickness.value == "2"
+    assert tapacanto.thickness.unit == "mm"
+    assert not any(m.value == "2" for m in result.item_proposal.thicknesses)
