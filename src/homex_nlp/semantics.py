@@ -366,6 +366,10 @@ def completar_relaciones(item, candidates, text, warnings):
                 )
             )
         limite = piezas[indice + 1].start() if indice + 1 < len(piezas) else len(text)
+        limite_oracion = limite
+        separador_oracion = re.search(r";|[.](?!\d)", text[pieza.end() : limite_oracion])
+        if separador_oracion:
+            limite_oracion = pieza.end() + separador_oracion.start()
         separador = re.search(r";|[.,](?!\d)", text[pieza.end() : limite])
         if separador:
             limite = pieza.end() + separador.start()
@@ -378,10 +382,11 @@ def completar_relaciones(item, candidates, text, warnings):
             limite = pieza.end() + fin_ambito.start()
         # Una nueva entidad coordinada corta el ámbito aunque su nombre
         # no esté en el vocabulario (p. ej. «y una etapa de 18 mm»).
-        # No corregir ASR ni fabricar una tapa por similitud léxica.
+        # No cortar en «con <N> cajones/puertas/...» ni en subpartes conocidas.
         nueva_entidad = re.search(
-            rf"\b(?:y|con)\s+{NUMERO}\s+"
-            r"(?!(?:mm|cm|m|mil[ií]metros?|cent[ií]metros?|metros?)\b)\w+",
+            rf"\by\s+{NUMERO}\s+"
+            r"(?!(?:mm|cm|m|mil[ií]metros?|cent[ií]metros?|metros?|"
+            r"caj[oó]n(?:es)?|gavetas?|puertas?|repisas?|papeleros?|archivador(?:es)?|espacios?)\b)\w+",
             text[pieza.end() : limite],
             re.I,
         )
@@ -523,9 +528,48 @@ def completar_relaciones(item, candidates, text, warnings):
                     ref.component_ref = component
         for accesorio in item.accessories:
             ref = next((c for c in candidates if c.candidate_id in accesorio.evidence_ids), None)
-            if ref and pieza.end() <= ref.start < limite:
+            if ref and pieza.end() <= ref.start < limite_oracion:
                 accesorio.component_ref = component
                 ref.component_ref = component
+        # Capturar mención elíptica de archivador dentro de una cajonería (p. ej. «y uno archivador»).
+        if re.match(r"cajoner[ií]a", nombre, re.I):
+            from homex_nlp.contracts.item import Accessory
+
+            for arch in re.finditer(
+                rf"\by\s+(?P<num>{NUMERO})\s+(?P<noun>archivador(?:es)?)\b",
+                text[pieza.end() : limite_oracion],
+                re.I,
+            ):
+                abs_start = pieza.end() + arch.start("noun")
+                abs_end = pieza.end() + arch.end("noun")
+                if any(c.label == "ACCESORIO" and c.start <= abs_start < c.end for c in candidates):
+                    continue
+                parsed_num = _commercial_count_match(
+                    text, pieza.end() + arch.start("num"), pieza.end() + arch.end("num")
+                )
+                qty = parsed_num.value if parsed_num else None
+                acc_id = f"c{len(candidates) + 1}"
+                candidates.append(
+                    Candidate(
+                        candidate_id=acc_id,
+                        label="ACCESORIO",
+                        start=abs_start,
+                        end=abs_end,
+                        text=arch.group("noun"),
+                        source="RULE",
+                        normalized_value=qty,
+                        component_ref=component,
+                        decision="ACCEPTED",
+                    )
+                )
+                item.accessories.append(
+                    Accessory(
+                        name=f"cajón {arch.group('noun')}",
+                        quantity=qty,
+                        component_ref=component,
+                        evidence_ids=[acc_id],
+                    )
+                )
         for thickness in item.thicknesses:
             referencia = next(
                 (c for c in candidates if c.candidate_id in thickness.evidence_ids), None
@@ -642,6 +686,30 @@ def completar_relaciones(item, candidates, text, warnings):
             for p in piezas_originales
         )
     ]
+    # Un accesorio seguido de «con <sub-accesorio>» fuera de componente (p. ej. «Bandeja para teclado con rieles telescópicos»)
+    # conserva la relación explícita sin dejar el sub-accesorio suelto.
+    by_id_acc = {c.candidate_id: c for c in candidates}
+    merged_accessories = []
+    skip_acc = set()
+    for idx, acc in enumerate(item.accessories):
+        if idx in skip_acc:
+            continue
+        if acc.component_ref is None and idx + 1 < len(item.accessories):
+            nxt = item.accessories[idx + 1]
+            c1 = next((by_id_acc[e] for e in acc.evidence_ids if e in by_id_acc), None)
+            c2 = next((by_id_acc[e] for e in nxt.evidence_ids if e in by_id_acc), None)
+            if (
+                nxt.component_ref is None
+                and c1
+                and c2
+                and c1.end < c2.start
+                and re.fullmatch(r"\s+con\s+", text[c1.end : c2.start], re.I)
+            ):
+                acc.name = f"{acc.name} con {nxt.name}"
+                acc.evidence_ids.extend(e for e in nxt.evidence_ids if e not in acc.evidence_ids)
+                skip_acc.add(idx + 1)
+        merged_accessories.append(acc)
+    item.accessories = merged_accessories
     # Los candidatos accesorio asociados a una pieza rectificada no pueden
     # permanecer afirmativos después de descartar la mención original.
     for candidata in candidates:

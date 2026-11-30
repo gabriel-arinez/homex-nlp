@@ -236,18 +236,25 @@ def enrich_knowledge(item, candidates, text, warnings):
         r"[^.;\n]*?(?=[.;\n]|\b(?:precio|color|garant[ií]a|procedencia)\b|$)",
         re.I,
     )
+    valid_condition = re.compile(
+        r"^(?:garant[ií]a\s+(?:de\s+)?(?:\d+|un[ao]?|dos|tres|cuatro|cinco|seis|diez)\s+(?:a[nñ]os?|meses?)|"
+        r"incluye\s+(?:instalaci[oó]n|entrega|traslado)|"
+        r"(?:instalaci[oó]n|entrega|traslado)\s+incluid[oa])$",
+        re.I,
+    )
     retained = []
     for m in pattern.finditer(text):
         segment = m.group().strip()
         if not segment:
             continue
+        is_valid = bool(valid_condition.match(segment))
         add(
             m.start(),
             m.start() + len(segment),
             "ESPECIFICACION",
             segment,
-            "UNRESOLVED",
-            "Technical/service specification retained for human review",
+            "ACCEPTED" if is_valid else "UNRESOLVED",
+            None if is_valid else "Technical/service specification retained for human review",
         )
         retained.append(segment)
     # A literal physical measure with degraded context is not automatically a

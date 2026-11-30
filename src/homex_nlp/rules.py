@@ -61,6 +61,7 @@ ACCESSORIES = (
     "rieles",
     r"tapa\s*cantos?(?:\s+(?:de|en))?(?:\s+(?:PVC|P\.V\.C\.?))?",
     r"toma(?:s)?\s*corrientes?",
+    r"espacios?\s+para\s+documentos",
 )
 
 ACCESSORIES = (*ACCESSORIES, lexicon()["accessories"])
