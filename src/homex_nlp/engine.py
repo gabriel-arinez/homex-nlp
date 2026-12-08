@@ -75,7 +75,7 @@ def _generic_description(text: str, product: Match) -> Match | None:
 
 
 class RulesEngine:
-    rules_version = "prf04-rules-context-6-single-item"
+    rules_version = "prf04-rules-context-7-percentage-discounts"
 
     def extract(self, request: ExtractionRequest) -> ExtractionResult:
         started = perf_counter()
@@ -768,7 +768,12 @@ class RulesEngine:
                 ambiguo
                 and quantity
                 and quantity.value == 1
-                and len(monetary_mentions) == 1
+                and all(
+                    is_price_correction(text[previous.end : following.start])
+                    for (previous, _), (following, _) in zip(
+                        monetary_mentions, monetary_mentions[1:]
+                    )
+                )
                 and ambiguo.value is not None
                 and ambiguo.value > 0
                 and not commercial_conditions

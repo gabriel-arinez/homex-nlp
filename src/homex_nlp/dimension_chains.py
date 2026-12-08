@@ -4,6 +4,7 @@ import re
 
 from homex_nlp.contracts.evidence import Candidate, Warning
 from homex_nlp.contracts.item import Dimension
+from homex_nlp.discounts import percentage_spans
 from homex_nlp.magnitudes import OPERAND, length
 from homex_nlp.rules import is_explicitly_negated
 
@@ -76,7 +77,10 @@ def complete_dimension_chains(item, candidates, text, warnings):
         key=lambda c: c.end,
         reverse=True,
     )
+    percentages = percentage_spans(text)
     for chain in CHAIN.finditer(text):
+        if any(start < chain.end() and chain.start() < end for start, end in percentages):
+            continue
         # Never salvage a suffix of a negative/partial multiplication chain.
         if re.search(r"[-−+x×]\s*$", text[: chain.start()], re.I):
             continue

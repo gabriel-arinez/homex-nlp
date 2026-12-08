@@ -41,7 +41,6 @@ def test_single_valid_amount_uses_context_with_inferred_not_explicit_origin(quan
         "Una mesa, precio 1500 bolivianos con descuento del 10 por ciento",
         "Una mesa, precio 1500 bolivianos con descuento 50",
         "Una mesa, precio 1500 bolivianos o precio 1800 bolivianos",
-        "Una mesa, precio 1500 bolivianos, corrijo 1800 bolivianos",
         "Una mesa, precio desde 1500 bolivianos",
         "Una mesa, precio 1500 bolivianos en cuotas",
     ],
@@ -76,6 +75,14 @@ def test_noncommercial_height_range_does_not_create_a_price_condition():
         "Una mesa ajustable hasta 90 cm de alto, precio 1500 bolivianos"
     ).item_proposal.price
     assert price.origin == "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+
+
+def test_unambiguous_correction_leaves_one_active_amount_without_losing_rejected_evidence():
+    result = extract("Una mesa de madera de mil bolivianos, perdón, de novecientos bolivianos")
+    assert result.item_proposal.price.origin == "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+    assert result.item_proposal.price.stated_amount == "900.00"
+    assert any(c.text == "mil" and c.decision == "REJECTED" for c in result.candidates)
+    assert any(c.text == "novecientos" and c.decision == "ACCEPTED" for c in result.candidates)
 
 
 def test_serialized_inferred_origin_cannot_be_used_for_quantity_greater_than_one():

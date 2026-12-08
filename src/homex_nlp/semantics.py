@@ -738,20 +738,75 @@ def completar_relaciones(item, candidates, text, warnings):
                 message="Una corrección interna no identifica una cantidad o pieza inequívoca.",
             )
         )
+    from homex_nlp.discounts import discount_details, discount_mentions
+
+    percentage_mentions = discount_mentions(text)
+    percentages = [m for m, _ in percentage_mentions]
+
+    def overlaps_percentage(match):
+        return any(p.start() < match.end() and match.start() < p.end() for p in percentages)
+
     cero_descuento = re.search(
         r"\bsin\s+descuento\b|\bdescuento\s+(?:de\s+)?(?:0(?:[.,]00)?|cero)\b", text, re.I
     )
-    if cero_descuento:
+    if cero_descuento and not overlaps_percentage(cero_descuento):
         evidencia(cero_descuento, "DESCUENTO", "0.00")
-    descuento = re.search(
-        r"\bdescuento(?:\s+(?:de\s+)?l[ií]nea|\s+monetario\s+total)?\s*(?:Bs\.?|BOB)?\s*([\d.,]+)",
-        text,
-        re.I,
-    )
-    if descuento:
+    monetary_discounts = [
+        m
+        for m in re.finditer(
+            r"\bdescuento(?:\s+(?:de\s+)?l[ií]nea|\s+monetario\s+total)?\s*(?:Bs\.?|BOB)?\s*([\d.,]+)",
+            text,
+            re.I,
+        )
+        if not overlaps_percentage(m)
+    ]
+    for descuento in monetary_discounts:
         importe = decimal_from_text(descuento.group(1))
         if importe is not None:
             evidencia(descuento, "DESCUENTO", money(importe))
+    for percentage, scope in percentage_mentions:
+        details, reason = discount_details(
+            percentage,
+            text,
+            item,
+            candidates,
+            single=len(percentages) == 1 and not monetary_discounts,
+        )
+        negated = is_explicitly_negated(text, percentage.start())
+        if scope is not percentage:
+            details["scope_evidence"] = {
+                "start": scope.start(),
+                "end": scope.end(),
+                "text": scope.group(),
+            }
+        decision = "REJECTED" if negated else "UNRESOLVED" if reason else "ACCEPTED"
+        identifier = evidencia(
+            percentage,
+            "DESCUENTO_PORCENTUAL",
+            details,
+            decision=decision,
+            reason="Explicitly excluded discount" if negated else reason,
+        )
+        item.observations = "; ".join(
+            dict.fromkeys(filter(None, [item.observations, percentage.group()]))
+        )
+        if decision == "UNRESOLVED":
+            item.unresolved.append(identifier)
+            warnings.append(
+                Warning(
+                    code="REQUIRED_FIELD_MISSING",
+                    path="/item_proposal/price/discount",
+                    severity="REVIEW",
+                    message=reason,
+                )
+            )
+        elif decision == "ACCEPTED":
+            evidencia(
+                percentage,
+                "DESCUENTO",
+                details["monetary_amount"],
+                reason="Derived from the percentage and its established calculation base",
+            )
     unidad = re.search(r"\b(juegos?|piezas?|unidades?)\b", text, re.I)
     if unidad:
         evidencia(
