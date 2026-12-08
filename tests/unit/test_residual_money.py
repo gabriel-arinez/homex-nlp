@@ -16,13 +16,18 @@ from test_final_magnitudes import extract
 )
 def test_complete_reviewable_amount(text, amount):
     result = extract(text)
+    if "perdón" not in text:
+        assert result.item_proposal.price.origin == "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+        assert result.item_proposal.price.stated_amount == f"{amount}.00"
+        assert not any(c.label == "PRECIO_AMBIGUO" for c in result.candidates)
+        return
     assert result.item_proposal.price is None
     selected = [
         c for c in result.candidates if c.label == "PRECIO_AMBIGUO" and c.decision == "UNRESOLVED"
     ]
     assert len(selected) == 1
     assert selected[0].normalized_value == amount
-    assert "equivalence" in selected[0].reason
+    assert selected[0].reason == "Commercial price mode is ambiguous"
 
 
 @pytest.mark.parametrize(
@@ -39,9 +44,7 @@ def test_only_explicit_root_quantity_supplies_equivalence(text):
     candidate = next(
         c for c in result.candidates if c.label == "PRECIO_AMBIGUO" and c.decision == "UNRESOLVED"
     )
-    assert ("equivalence" in candidate.reason) is (
-        result.item_proposal.quantity == 1 and text.startswith("Una mesa")
-    )
+    assert "equivalence" not in candidate.reason
 
 
 @pytest.mark.parametrize(

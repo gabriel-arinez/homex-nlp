@@ -158,7 +158,8 @@ def test_complete_unknown_brand_clause_is_not_truncated(brand):
 def test_numeric_brand_does_not_absorb_a_commercial_amount():
     result = extract("Una mesa marca Acme 2000 por quinientos bolivianos.")
     retained(result, "marca Acme 2000")
-    assert result.item_proposal.price is None
+    assert result.item_proposal.price.origin == "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+    assert result.item_proposal.price.stated_amount == "500.00"
     assert "quinientos" not in result.item_proposal.observations
 
 

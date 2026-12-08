@@ -28,13 +28,11 @@ def test_unitario_explicito_y_total_declarado():
     assert total.item_proposal.price.unit_price_reference == "3650"
 
 
-def test_importe_ambiguo_no_inventa_modalidad():
+def test_importe_cantidad_uno_infiere_equivalencia_sin_modalidad_explicita():
     result = run("Una mesa, precio 7300")
-    assert result.item_proposal.price is None
-    assert any(
-        c.label == "PRECIO_AMBIGUO" and c.decision == "UNRESOLVED" for c in result.candidates
-    )
-    assert any(w.code == "REQUIRED_FIELD_MISSING" for w in result.warnings)
+    assert result.item_proposal.price.origin == "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+    assert result.item_proposal.price.unit_price_input == "7300.00"
+    assert not any(c.label == "PRECIO_AMBIGUO" for c in result.candidates)
 
 
 def test_cantidad_comercial_oral():

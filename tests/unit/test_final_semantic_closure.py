@@ -137,9 +137,10 @@ def test_unmapped_technical_clauses_retained_without_transcript_dump():
 def test_previous_price_and_ambiguous_code_guards_still_hold():
     result = furniture("Una mesa de melamina de 16 mm. Precio de 13 mil 400 bolivianos.")
     assert any(
-        c.label == "PRECIO_AMBIGUO" and c.normalized_value == "13400" for c in result.candidates
+        c.label == "PRECIO_EQUIVALENTE" and c.normalized_value == "13400" for c in result.candidates
     )
-    assert result.item_proposal.price is None
+    assert result.item_proposal.price.origin == "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+    assert result.item_proposal.price.stated_amount == "13400.00"
     code = catalog("Una silla modelo NF guion 8,341, color negro")
     assert code.fields.get("modelo") in (None, "NF-8341")
     assert code.fields.get("modelo") != "NF-8"

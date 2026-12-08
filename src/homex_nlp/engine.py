@@ -75,7 +75,7 @@ def _generic_description(text: str, product: Match) -> Match | None:
 
 
 class RulesEngine:
-    rules_version = "prf04-rules-context-5"
+    rules_version = "prf04-rules-context-6-single-item"
 
     def extract(self, request: ExtractionRequest) -> ExtractionResult:
         started = perf_counter()
@@ -713,6 +713,7 @@ class RulesEngine:
                 )
             )
             price_match, price_mode = None, "REVIEW_PRICE"
+        inferred_single_item = False
         if price_mode is None:
             ambiguo = find_ambiguous_price(text)
             foreign_currency = (
@@ -733,13 +734,55 @@ class RulesEngine:
                 )
                 ambiguo = None
             price_match = None
-            if ambiguo:
+            # Arithmetic equivalence supplies a usable mode, not an explicitly
+            # spoken unit price or evidence that the audio amount is correct.
+            # Keep discounts and conditional/alternative prices outside this rule.
+            commercial_conditions = re.search(
+                r"\b(?:descuentos?|rebajas?|bonificaci[oó]n|promoci[oó]n|ofertas?|"
+                r"cuotas?|anticipo|saldo|cr[eé]dito|IVA|impuestos?)\b",
+                re.sub(r"\bsin\s+descuento\b", "", text, flags=re.I),
+                re.I,
+            )
+            if ambiguo and not commercial_conditions:
+                before_amount, after_amount = text[: ambiguo.start], text[ambiguo.end :]
+                commercial_conditions = (
+                    re.search(
+                        r"(?:\b(?:desde|hasta|aproximadamente|alrededor\s+de|cerca\s+de)\s+|"
+                        r"[~≈]\s*)(?:(?:Bs\.?|BOB|USD)\s*)?$",
+                        before_amount,
+                        re.I,
+                    )
+                    or re.search(
+                        r"\b(?:si|seg[uú]n|depende)\b[^.;]*\b(?:precio|importe|costo)\b",
+                        before_amount,
+                        re.I,
+                    )
+                    or re.match(
+                        r"\s*(?:bolivianos?|d[oó]lares?|Bs\.?|BOB|USD)?\s*"
+                        r"(?:si|seg[uú]n|depende|aproximadamente)\b",
+                        after_amount,
+                        re.I,
+                    )
+                )
+            if (
+                ambiguo
+                and quantity
+                and quantity.value == 1
+                and len(monetary_mentions) == 1
+                and ambiguo.value is not None
+                and ambiguo.value > 0
+                and not commercial_conditions
+            ):
+                price_match = Match(
+                    ambiguo.start, ambiguo.end, ambiguo.text, "PRECIO_EQUIVALENTE", ambiguo.value
+                )
+                price_mode = "PRECIO_UNITARIO"
+                inferred_single_item = True
+            elif ambiguo:
                 candidate(
                     ambiguo,
                     "UNRESOLVED",
-                    "Inferred unit/total arithmetic equivalence for explicit quantity one; confirm price mode"
-                    if quantity and quantity.value == 1
-                    else "Commercial price mode is ambiguous",
+                    "Commercial price mode is ambiguous",
                 )
                 warnings.append(
                     Warning(
@@ -796,7 +839,11 @@ class RulesEngine:
                     unit_price_input=amount,
                     line_total=total,
                     currency=request.currency_context,
-                    origin="EXPLICIT_UNIT",
+                    origin=(
+                        "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+                        if inferred_single_item
+                        else "EXPLICIT_UNIT"
+                    ),
                     evidence_ids=[price_id],
                 )
             else:
@@ -866,6 +913,30 @@ class RulesEngine:
 
         item = refine_relations(item, candidates, text, warnings)
         enrich_knowledge(item, candidates, text, warnings)
+        if inferred_single_item and item.price:
+            amount_evidence = next(c for c in candidates if c.candidate_id == price_id)
+            competing_owner = any(
+                c.label in {"COMPONENTE", "ACCESORIO"}
+                and c.decision == "ACCEPTED"
+                and c.end <= amount_evidence.start
+                and not re.search(r"[.;]|\bprecio\b", text[c.end : amount_evidence.start], re.I)
+                for c in candidates
+            )
+            if competing_owner:
+                # Root quantity does not establish ownership of a component's amount.
+                item.price = None
+                amount_evidence.label = "PRECIO_AMBIGUO"
+                amount_evidence.decision = "UNRESOLVED"
+                amount_evidence.reason = "Commercial amount owner is uncertain"
+                item.unresolved.append(amount_evidence.candidate_id)
+                warnings.append(
+                    Warning(
+                        code="REQUIRED_FIELD_MISSING",
+                        path="/item_proposal/price",
+                        severity="REVIEW",
+                        message="Confirm whether the amount applies to the furniture or a component.",
+                    )
+                )
         from homex_nlp.unit_inference import infer_units
 
         infer_units(item, candidates, text, warnings)

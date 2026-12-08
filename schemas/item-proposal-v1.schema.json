@@ -452,7 +452,10 @@
           "type": "string"
         },
         "origin": {
-          "const": "EXPLICIT_UNIT",
+          "enum": [
+            "EXPLICIT_UNIT",
+            "INFERRED_SINGLE_ITEM_EQUIVALENCE"
+          ],
           "title": "Origin",
           "type": "string"
         },

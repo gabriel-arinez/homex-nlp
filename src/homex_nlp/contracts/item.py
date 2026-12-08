@@ -84,7 +84,7 @@ class UnitPrice(Referenced):
     currency: Currency
     unit_price_input: Money
     line_total: Money | None = None
-    origin: Literal["EXPLICIT_UNIT"]
+    origin: Literal["EXPLICIT_UNIT", "INFERRED_SINGLE_ITEM_EQUIVALENCE"]
 
     @model_validator(mode="after")
     def authoritative(self):
@@ -120,6 +120,8 @@ class ItemProposal(Contract):
         if len(ids) != len(set(ids)):
             raise ValueError("IDs de componente duplicados")
         if isinstance(self.price, UnitPrice):
+            if self.price.origin == "INFERRED_SINGLE_ITEM_EQUIVALENCE" and self.quantity != 1:
+                raise ValueError("Inferred price equivalence requires commercial quantity one")
             total = self.price.line_total
             if self.quantity is None and total is not None:
                 raise ValueError("Sin cantidad no hay total derivable del unitario")
