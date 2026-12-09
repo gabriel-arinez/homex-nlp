@@ -153,21 +153,66 @@ def enrich_knowledge(item, candidates, text, warnings):
         if not re.fullmatch("Novopan", match.group(), re.I):
             recovery(c, "Novopan", "board_brand_context")
 
-    for choice in re.finditer(r"\bcolor(?:es)?\s+(?:a\s+)?elecci[oó]n\b", text, re.I):
-        add(
-            choice.start(),
-            choice.end(),
-            "SELECCION_COLOR",
-            "Color a elección",
-            "ACCEPTED",
-        )
+    from homex_nlp.rules import is_explicitly_negated
+
     for clause in re.finditer(
-        r"\bcolor\s+(?P<value>[^.;\n]+?)(?=[.;\n]|\b(?:garant[ií]a|precio|procedencia)\b|$)",
+        r"\bcolor(?:es)?(?:\s*[,;:.]\s*(?=(?:a\s+)?elecci[oó]n\b)|"
+        r"\s*[:,]\s*|\s+)(?P<value>[^.;\n]+?)"
+        r"(?=[.;\n]|\b(?:garant[ií]a|precio|procedencia)\b|$)",
         text,
         re.I,
     ):
-        if re.fullmatch(r"(?:a\s+)?elecci[oó]n\s*", clause["value"], re.I):
-            continue
+        choice = re.match(r"(?:a\s+)?elecci[oó]n\b", clause["value"], re.I)
+        if choice:
+            # Only an actual choice phrase licenses this narrower context boundary.
+            # Subsequent service/price evidence remains available to its own parser.
+            tail_start = clause.start("value") + choice.end()
+            tail = text[tail_start : clause.end("value")]
+            boundary = re.search(
+                r"\b(?:(?:sin|no(?:\s+incluye)?)\s+"
+                r"(?:garant[ií]a|instalaci[oó]n|entrega|traslado)|"
+                r"incluye\s+(?:instalaci[oó]n|entrega|traslado)|"
+                r"(?:instalaci[oó]n|entrega|traslado)\s+(?:incluid[oa]|a\s+))\b",
+                text[tail_start:],
+                re.I,
+            )
+            # A field already ending the clause can carry its own preceding
+            # negation ("sin garantía"); that negation does not modify choice.
+            if boundary and boundary.start() > len(tail):
+                boundary = None
+            remainder = tail[: boundary.start()] if boundary else tail
+            # A conjunction is meaningful only before a recognized next field.
+            at_field = (
+                boundary or clause.end() < len(text) and re.match(r"\w", text[clause.end() :])
+            )
+            empty_tail = not re.sub(
+                r"\b(?:y|con)\b|[\s,:]+" if at_field else r"[\s,:]+",
+                "",
+                remainder,
+                flags=re.I,
+            )
+            prefix = re.split(r"[.;,\n]", text[: clause.start()])[-1]
+            uncertain = bool(
+                re.search(r"\b(?:quiz[aá]s?|tal\s+vez|posiblemente|pendiente)\b", prefix, re.I)
+            )
+            negated = is_explicitly_negated(text, clause.start())
+            decision = (
+                "REJECTED"
+                if negated
+                else ("ACCEPTED" if empty_tail and not uncertain else "UNRESOLVED")
+            )
+            add(
+                clause.start(),
+                tail_start,
+                "SELECCION_COLOR",
+                "Color a elección",
+                decision,
+                None
+                if decision == "ACCEPTED"
+                else "Color choice is negated or requires confirmation",
+            )
+            if empty_tail:
+                continue
         known = [
             c
             for c in candidates
