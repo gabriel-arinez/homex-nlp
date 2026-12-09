@@ -274,6 +274,19 @@ def refine_relations(item, candidates, text, warnings):
             c.label = "MATERIAL_ACCESORIO"
             c.reason = "Material of a literal accessory, not its furniture parent"
             c.component_ref = None
+            # Keep a typed evidence link to the actual accessory rather than
+            # leaving its material as an unowned furniture-level candidate.
+            for accessory in item.accessories:
+                if (
+                    any(
+                        span.candidate_id in accessory.evidence_ids
+                        and span.start <= c.start
+                        and c.end <= span.end
+                        for span in accessory_spans
+                    )
+                    and c.candidate_id not in accessory.evidence_ids
+                ):
+                    accessory.evidence_ids.append(c.candidate_id)
 
     # A terminal seller color clause can describe the whole composition or its
     # last shelf. Without a local 'de color' link, do not select the nearest owner.
