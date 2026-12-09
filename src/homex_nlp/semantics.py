@@ -20,7 +20,7 @@ COMPONENTES = (
     r"panel frontal|panel(?:es)?|repisas?(?: interior(?:es)?| lateral(?:es)?| abiertas?)?|divisi[oó]n(?:es)?(?: interior(?:es)?)?|cubiertas?(?: superior(?:es)?)?|patas?(?: met[aá]licas?)?|estructura|tableros?|mes[oó]n(?:es)?(?: superior(?:es)?)?|"
     r"me\s+son(?=\s+engrosad[oa]s?\s+(?:a|de)\b)|"
     r"lateral(?:es)?|tapa(?!\s+cantos?\b)|mesada|cuerpo|casilleros?|cajoneras?(?:\s+(?:superior|inferior))?|cajoner[ií]a(?:\s+m[oó]vil)?|creden(?:z|ci)a\s+integrada|(?:caj[oó]n(?:es)?|gavetas?)(?: lateral(?:es)?)?|"
-    r"puertas?(?: abatibles| inferior(?:es)?)?|papeleros?|archivador(?:es)?|estantes?(?:\s+(?:superior|inferior))?|m[oó]dulos?(?:\s+(?:laterales?|centrales?|superior|inferior))?"
+    r"marcos?|puertas?(?: abatibles| inferior(?:es)?)?|papeleros?|archivador(?:es)?|estantes?(?:\s+(?:superior|inferior))?|m[oó]dulos?(?:\s+(?:laterales?|centrales?|superior|inferior))?"
 )
 MATERIALES = (
     r"melam[ií]nic[oa]s?|menam[ií]nic[oa]s?|"
@@ -65,29 +65,87 @@ CORRECCION_INCOMPLETA = re.compile(
 )
 
 
+def _explicit_part_attachment(fragment):
+    """A positive local link, not a nearest-component assignment."""
+    return bool(
+        re.fullmatch(
+            r"\s*(?:(?:de\s+)?(?:"
+            + MATERIALES
+            + r")(?:\s+(?:"
+            + COLORES
+            + r"))?\b\s*)?(?:,\s*)?con\b\s+(?:(?:"
+            + NUMERO
+            + r")\s+)?",
+            fragment,
+            re.I,
+        )
+    )
+
+
 def completar_relaciones(item, candidates, text, warnings):
     """Asocia sólo dentro de la cláusula de una pieza, sin propagar atributos."""
 
-    def descriptive_drawer(start, value):
-        return re.match(r"(?:caj[oó]n(?:es)?|gavetas?)\b", value, re.I) and re.search(
+    def descriptive_component(start, value):
+        return re.match(r"(?:caj[oó]n(?:es)?|gavetas?|marcos?)\b", value, re.I) and re.search(
             r"\b(?:marca|modelo)\s+(?:(?:el|la|los|las)\s+)?$", text[:start], re.I
         )
 
     # A literal brand/model value is not an introduced physical drawer.
     rejected = set()
     for candidate in candidates:
-        if candidate.label == "ACCESORIO" and descriptive_drawer(candidate.start, candidate.text):
+        if candidate.label == "ACCESORIO" and descriptive_component(
+            candidate.start, candidate.text
+        ):
             candidate.decision = "REJECTED"
             candidate.reason = "Brand/model literal, not a physical component or accessory"
             rejected.add(candidate.candidate_id)
     item.accessories = [
         a for a in item.accessories if not any(e in rejected for e in a.evidence_ids)
     ]
+    component_mentions = list(re.finditer(r"\b(?:" + COMPONENTES + r")\b", text, re.I))
+
+    def physical_frame(mention):
+        if not re.fullmatch(r"marcos?", mention.group(), re.I):
+            return True
+        following = text[mention.end() :]
+        if re.match(r"\s+(?:(?:de|en)\s+)?(?:" + MATERIALES + r")\b", following, re.I):
+            return True
+        # Physical measurement evidence must be contiguous or explicitly span
+        # the owner noun. A nearby price, duration or unrelated axis is not proof.
+        for measure in [*item.dimensions, *item.thicknesses]:
+            if measure.unit is None and getattr(measure, "axis", None) is None:
+                continue
+            ref = next((c for c in candidates if c.candidate_id in measure.evidence_ids), None)
+            if ref and (
+                ref.start <= mention.start() < mention.end() <= ref.end
+                or ref.start >= mention.end()
+                and re.fullmatch(r"\s+(?:(?:de|en)\s+)?", text[mention.end() : ref.start], re.I)
+            ):
+                return True
+        for accessory in item.accessories:
+            ref = next((c for c in candidates if c.candidate_id in accessory.evidence_ids), None)
+            if (
+                ref
+                and ref.start >= mention.end()
+                and _explicit_part_attachment(text[mention.end() : ref.start])
+            ):
+                return True
+        if re.match(r"\s*(?:[.,;]|$)", following):
+            owner_ends = [
+                m.end() for m in component_mentions if not re.fullmatch(r"marcos?", m.group(), re.I)
+            ] + [c.end for c in candidates if c.label == "PRODUCTO" and c.decision == "ACCEPTED"]
+            return any(
+                end <= mention.start() and _explicit_part_attachment(text[end : mention.start()])
+                for end in owner_ends
+            )
+        return False
+
     piezas = [
         pieza
-        for pieza in re.finditer(r"\b(?:" + COMPONENTES + r")\b", text, re.I)
-        if not (
-            descriptive_drawer(pieza.start(), pieza.group())
+        for pieza in component_mentions
+        if physical_frame(pieza)
+        and not (
+            descriptive_component(pieza.start(), pieza.group())
             or
             # The ASR alias needs an introduced composition, not a bare noun.
             re.match(r"credencia\b", pieza.group(), re.I)
@@ -342,6 +400,17 @@ def completar_relaciones(item, candidates, text, warnings):
     correcciones = bool(descartadas)
     incertidumbre = bool(piezas_ambiguas)
 
+    # Explicitly nested frames end material ownership but not the enclosing
+    # component's accessory scope. A frame may override it only with its own
+    # positive local attachment, never merely because it was mentioned last.
+    frame_parents = {
+        index: index - 1
+        for index, piece in enumerate(piezas)
+        if index > 0
+        and re.fullmatch(r"marcos?", piece.group(), re.I)
+        and not re.fullmatch(r"marcos?", piezas[index - 1].group(), re.I)
+        and _explicit_part_attachment(text[piezas[index - 1].end() : piece.start()])
+    }
     ambitos = []
     for indice, pieza in enumerate(piezas):
         component = f"pieza-{indice + 1}"
@@ -526,9 +595,22 @@ def completar_relaciones(item, candidates, text, warnings):
                 if re.fullmatch(r"\s+(?:de|con)\s+", connector, re.I):
                     dimension.component_ref = component
                     ref.component_ref = component
+        accessory_limit = limite_oracion
+        next_owner = indice + 1
+        while frame_parents.get(next_owner) == indice:
+            next_owner += 1
+        if next_owner > indice + 1:
+            accessory_limit = piezas[next_owner].start() if next_owner < len(piezas) else len(text)
+            sentence = re.search(r";|[.](?!\d)", text[pieza.end() : accessory_limit])
+            if sentence:
+                accessory_limit = pieza.end() + sentence.start()
         for accesorio in item.accessories:
             ref = next((c for c in candidates if c.candidate_id in accesorio.evidence_ids), None)
-            if ref and pieza.end() <= ref.start < limite_oracion:
+            if ref and pieza.end() <= ref.start < accessory_limit:
+                if re.fullmatch(r"marcos?", pieza.group(), re.I) and not _explicit_part_attachment(
+                    text[pieza.end() : ref.start]
+                ):
+                    continue
                 accesorio.component_ref = component
                 ref.component_ref = component
         # Capturar mención elíptica de archivador dentro de una cajonería (p. ej. «y uno archivador»).

@@ -96,6 +96,4 @@ def test_no_cambia_precio_total():
 
 
 def test_version_identifica_nueva_regla():
-    assert (
-        extraer("Un escritorio").engine.rules_version == "prf04-rules-context-9-accessory-material"
-    )
+    assert extraer("Un escritorio").engine.rules_version == "prf04-rules-context-11-physical-frames"
